@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Crazy Ball 🎮</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      touch-action: manipulation; /* Mencegah zoom delay */
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #111;
+      color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    #gameContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #222;
+    }
+
+    .game-ui {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      padding: 10px;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.5);
+    }
+
+    .stats {
+      display: flex;
+      justify-content: space-around;
+      font-size: clamp(14px, 4vw, 18px);
+      margin-bottom: 5px;
+    }
+
+    .powerup-timers {
+      font-size: clamp(12px, 3vw, 14px);
+    }
+
+    .controls {
+      position: absolute;
+      bottom: 20px;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      z-index: 10;
+      padding: 0 20px;
+    }
+
+    .btn {
+      background: rgba(68, 68, 68, 0.8);
+      color: white;
+      border: none;
+      padding: 0;
+      font-size: clamp(24px, 8vw, 32px);
+      border-radius: 50%;
+      width: clamp(60px, 15vw, 80px);
+      height: clamp(60px, 15vw, 80px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.1s;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .btn:active {
+      background: rgba(102, 102, 102, 0.9);
+      transform: scale(0.95);
+    }
+
+    #restartBtn {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      background: crimson;
+      padding: 15px 30px;
+      font-size: clamp(18px, 5vw, 24px);
+      border-radius: 12px;
+      z-index: 20;
+      box-shadow: 0 6px 12px rgba(0,0,0,0.5);
+    }
+
+    .game-over {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0, 0, 0, 0.8);
+      padding: 20px;
+      border-radius: 15px;
+      z-index: 15;
+      text-align: center;
+    }
+
+    /* Untuk layar sangat kecil (potrait) */
+    @media (max-height: 600px) {
+      .controls {
+        bottom: 10px;
+      }
+      
+      .game-ui {
+        padding: 5px;
+      }
+    }
+
+    /* Landscape orientation */
+    @media (orientation: landscape) {
+      .stats {
+        font-size: clamp(12px, 3vw, 16px);
+      }
+      
+      .controls {
+        bottom: 10px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <div class="game-ui">
+      <div class="stats">
+        <div>Score: <span id="scoreDisplay">0</span></div>
+        <div>Lives: <span id="livesDisplay">3</span></div>
+        <div>High: <span id="highScoreDisplay">0</span></div>
+      </div>
+      <div class="powerup-timers">
+        <span id="protectionTimer" style="display:none;color:cyan">🛡️: <span>0</span>s</span>
+        <span id="bigBallTimer" style="display:none;color:blue">🔵: <span>0</span>s</span>
+      </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="controls">
+      <button class="btn" id="leftBtn">◀</button>
+      <button class="btn" id="rightBtn">▶</button>
+    </div>
+
+    <button class="btn" id="restartBtn">🔄 Main Lagi</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // UI Elements
+    const scoreDisplay = document.getElementById("scoreDisplay");
+    const livesDisplay = document.getElementById("livesDisplay");
+    const highScoreDisplay = document.getElementById("highScoreDisplay");
+    const protectionTimer = document.getElementById("protectionTimer");
+    const protectionTimerText = protectionTimer.querySelector("span");
+    const bigBallTimer = document.getElementById("bigBallTimer");
+    const bigBallTimerText = bigBallTimer.querySelector("span");
+
+    let player = { w: 80, h: 20, speed: 7 };
+    let balls = [];
+    let score = 0;
+    let highScore = localStorage.getItem("crazyBallHighScore") || 0;
+    let lives = 3;
+    let running = true;
+    let hitCounter = 0;
+
+    let lifeItem = null; 
+    let protectionItem = null;
+    let bigBallItem = null;
+    let lastLifeSpawn = Date.now();
+    let lastProtectionSpawn = Date.now();
+    let lastBigBallSpawn = Date.now();
+
+    let protection = false;
+    let protectionEndTime = 0;
+
+    let bigBallActive = false;
+    let bigBallEndTime = 0;
+    const normalRadius = 10;
+    const bigRadius = 18;
+
+    let moveLeft = false;
+    let moveRight = false;
+
+    const restartBtn = document.getElementById("restartBtn");
+    const leftBtn = document.getElementById("leftBtn");
+    const rightBtn = document.getElementById("rightBtn");
+
+    // Optimized resize function
+    function resizeCanvas() {
+      const container = document.getElementById('gameContainer');
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
+      
+      // Adjust player size based on screen
+      player.w = Math.max(60, canvas.width * 0.15);
+      player.x = (canvas.width - player.w) / 2;
+      player.y = canvas.height - 60;
+      
+      // Update high score display
+      highScoreDisplay.textContent = highScore;
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    // Enhanced touch controls
+    function setupTouchControls() {
+      // Button controls
+      leftBtn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        moveLeft = true;
+        leftBtn.style.background = "rgba(102, 102, 102, 0.9)";
+      });
+      
+      leftBtn.addEventListener("touchend", (e) => {
+        e.preventDefault();
+        moveLeft = false;
+        leftBtn.style.background = "rgba(68, 68, 68, 0.8)";
+      });
+      
+      rightBtn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        moveRight = true;
+        rightBtn.style.background = "rgba(102, 102, 102, 0.9)";
+      });
+      
+      rightBtn.addEventListener("touchend", (e) => {
+        e.preventDefault();
+        moveRight = false;
+        rightBtn.style.background = "rgba(68, 68, 68, 0.8)";
+      });
+
+      // Swipe controls as alternative
+      let touchStartX = 0;
+      
+      canvas.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        touchStartX = e.touches[0].clientX;
+      });
+      
+      canvas.addEventListener("touchmove", (e) => {
+        e.preventDefault();
+        if (!touchStartX) return;
+        
+        const touchX = e.touches[0].clientX;
+        const diff = touchX - touchStartX;
+        
+        if (Math.abs(diff) > 10) {
+          moveLeft = diff < 0;
+          moveRight = diff > 0;
+          touchStartX = touchX;
+        }
+      });
+      
+      canvas.addEventListener("touchend", () => {
+        moveLeft = false;
+        moveRight = false;
+        touchStartX = 0;
+      });
+    }
+
+    setupTouchControls();
+
+    restartBtn.addEventListener("click", () => {
+      score = 0;
+      lives = 3;
+      hitCounter = 0;
+      balls = [];
+      addBall();
+      running = true;
+      lifeItem = null;
+      protectionItem = null;
+      bigBallItem = null;
+      protection = false;
+      bigBallActive = false;
+      protectionEndTime = 0;
+      bigBallEndTime = 0;
+      lastLifeSpawn = Date.now();
+      lastProtectionSpawn = Date.now();
+      lastBigBallSpawn = Date.now();
+      player.x = (canvas.width - player.w) / 2;
+      player.y = canvas.height - 60;
+      restartBtn.style.display = "none";
+      protectionTimer.style.display = "none";
+      bigBallTimer.style.display = "none";
+      updateUI();
+      loop();
+    });
+
+    function addBall() {
+      balls.push({
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+        r: normalRadius,
+        dx: (Math.random() > 0.5 ? 3 : -3),
+        dy: 3
+      });
+    }
+
+    function spawnLife() {
+      if (!lifeItem && Date.now() - lastLifeSpawn > 10000 && Math.random() < 0.3) {
+        lifeItem = { x: Math.random()*(canvas.width-20)+10, y: Math.random()*(canvas.height/2)+30, r:12, spawnTime:Date.now() };
+        lastLifeSpawn = Date.now();
+      }
+    }
+
+    function spawnProtection() {
+      if (!protectionItem && Date.now() - lastProtectionSpawn > 30000 && Math.random() < 0.5) {
+        protectionItem = { x: Math.random()*(canvas.width-20)+10, y: Math.random()*(canvas.height/2)+30, r:12, spawnTime:Date.now() };
+        lastProtectionSpawn = Date.now();
+      }
+    }
+
+    function spawnBigBall() {
+      if (!bigBallItem && Date.now() - lastBigBallSpawn > 60000 && Math.random() < 0.4) {
+        bigBallItem = { x: Math.random()*(canvas.width-20)+10, y: Math.random()*(canvas.height/2)+30, r:12, spawnTime:Date.now() };
+        lastBigBallSpawn = Date.now();
+      }
+    }
+
+    function updateUI() {
+      scoreDisplay.textContent = score;
+      livesDisplay.textContent = lives;
+      highScoreDisplay.textContent = highScore;
+      
+      if (protection) {
+        const rem = Math.max(0, Math.floor((protectionEndTime - Date.now()) / 1000));
+        protectionTimerText.textContent = rem;
+        protectionTimer.style.display = "inline";
+      } else {
+        protectionTimer.style.display = "none";
+      }
+      
+      if (bigBallActive) {
+        const rem = Math.max(0, Math.floor((bigBallEndTime - Date.now()) / 1000));
+        bigBallTimerText.textContent = rem;
+        bigBallTimer.style.display = "inline";
+      } else {
+        bigBallTimer.style.display = "none";
+      }
+    }
+
+    function update() {
+      if(!running) return;
+      
+      player.y = canvas.height - 60;
+      if(moveLeft && player.x>0) player.x-=player.speed;
+      if(moveRight && player.x<canvas.width-player.w) player.x+=player.speed;
+
+      if(protection && Date.now()>protectionEndTime) protection=false;
+      if(bigBallActive && Date.now()>bigBallEndTime){
+        bigBallActive=false;
+        balls.forEach(b=>b.r=normalRadius);
+      }
+
+      balls.forEach((ball,index)=>{
+        ball.x+=ball.dx;
+        ball.y+=ball.dy;
+
+        if(ball.x-ball.r<0||ball.x+ball.r>canvas.width) ball.dx*=-1;
+        if(ball.y-ball.r<0) ball.dy*=-1;
+
+        if(ball.y+ball.r>player.y && ball.x>player.x && ball.x<player.x+player.w && ball.dy>0){
+          ball.dy*=-1;
+          score++; hitCounter++;
+          if(hitCounter%3===0) addBall();
+        }
+
+        if(ball.y-ball.r>canvas.height){
+          if(!protection) lives--;
+          balls.splice(index,1);
+          if(lives<=0){
+            running=false;
+            if(score>highScore){
+              highScore=score; 
+              localStorage.setItem("crazyBallHighScore",highScore);
+            }
+            restartBtn.style.display="block";
+          }
+        }
+
+        if(lifeItem){
+          let dx=ball.x-lifeItem.x;
+          let dy=ball.y-lifeItem.y;
+          if(Math.sqrt(dx*dx+dy*dy)<ball.r+lifeItem.r) { lives++; lifeItem=null; }
+        }
+        if(protectionItem){
+          let dx=ball.x-protectionItem.x;
+          let dy=ball.y-protectionItem.y;
+          if(Math.sqrt(dx*dx+dy*dy)<ball.r+protectionItem.r) { protection=true; protectionEndTime=Date.now()+15000; protectionItem=null; }
+        }
+        if(bigBallItem){
+          let dx=ball.x-bigBallItem.x;
+          let dy=ball.y-bigBallItem.y;
+          if(Math.sqrt(dx*dx+dy*dy)<ball.r+bigBallItem.r) { bigBallActive=true; bigBallEndTime=Date.now()+15000; balls.forEach(b=>b.r=bigRadius); bigBallItem=null; }
+        }
+      });
+
+      if(balls.length===0 && lives>0) addBall();
+      spawnLife();
+      spawnProtection();
+      spawnBigBall();
+      updateUI();
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+
+      // Paddle dengan efek glow saat protection
+      if (protection) {
+        ctx.shadowColor = 'cyan';
+        ctx.shadowBlur = 15;
+      }
+      ctx.fillStyle="lime";
+      ctx.fillRect(player.x,player.y,player.w,player.h);
+      ctx.shadowBlur = 0;
+
+      balls.forEach(ball=>{
+        ctx.beginPath();
+        ctx.arc(ball.x,ball.y,ball.r,0,Math.PI*2);
+        ctx.fillStyle="red"; ctx.fill(); ctx.closePath();
+      });
+
+      if(lifeItem){
+        ctx.beginPath(); 
+        ctx.arc(lifeItem.x,lifeItem.y,lifeItem.r,0,Math.PI*2); 
+        ctx.fillStyle="pink"; ctx.fill(); ctx.closePath(); 
+        ctx.fillStyle="white"; 
+        ctx.font="12px Arial"; 
+        ctx.fillText("❤️",lifeItem.x-6,lifeItem.y+4);
+      }
+      if(protectionItem){
+        ctx.beginPath(); 
+        ctx.arc(protectionItem.x,protectionItem.y,protectionItem.r,0,Math.PI*2); 
+        ctx.fillStyle="cyan"; ctx.fill(); ctx.closePath(); 
+        ctx.fillStyle="black"; 
+        ctx.font="12px Arial"; 
+        ctx.fillText("🛡️",protectionItem.x-6,protectionItem.y+4);
+      }
+      if(bigBallItem){
+        ctx.beginPath(); 
+        ctx.arc(bigBallItem.x,bigBallItem.y,bigBallItem.r,0,Math.PI*2); 
+        ctx.fillStyle="blue"; ctx.fill(); ctx.closePath(); 
+        ctx.fillStyle="white"; 
+        ctx.font="12px Arial"; 
+        ctx.fillText("🔵",bigBallItem.x-6,bigBallItem.y+4);
+      }
+
+      if(!running){
+        ctx.fillStyle="rgba(0,0,0,0.7)";
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.fillStyle="yellow"; 
+        ctx.font="bold 24px Arial"; 
+        ctx.fillText("GAME OVER!", canvas.width/2-70, canvas.height/2-20);
+        ctx.font="18px Arial";
+        ctx.fillText(`Score: ${score}`, canvas.width/2-40, canvas.height/2+10);
+        ctx.fillText(`High Score: ${highScore}`, canvas.width/2-50, canvas.height/2+40);
+      }
+    }
+
+    function loop(){
+      update();
+      draw();
+      if (running) {
+        requestAnimationFrame(loop);
+      }
+    }
+
+    addBall();
+    updateUI();
+    loop();
+  </script>
+</body>
+</html>
